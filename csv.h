@@ -37,6 +37,7 @@
 #include <cstring>
 #include <exception>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #ifndef CSV_IO_NO_THREAD
@@ -428,6 +429,8 @@ public:
 
     assert(data_begin < data_end);
     assert(data_end <= block_len * 2);
+    [[assume(data_begin < data_end)]];
+    [[assume(data_end <= block_len * 2)]];
 
     if (data_begin >= block_len) {
       std::memcpy(buffer.get(), buffer.get() + block_len, block_len);
@@ -441,10 +444,9 @@ public:
       }
     }
 
-    int line_end = data_begin;
-    while (line_end != data_end && buffer[line_end] != '\n') {
-      ++line_end;
-    }
+    const char *nl = static_cast<const char *>(
+        std::memchr(buffer.get() + data_begin, '\n', data_end - data_begin));
+    int line_end = nl ? static_cast<int>(nl - buffer.get()) : data_end;
 
     if (line_end - data_begin + 1 > block_len) {
       error::line_length_limit_exceeded err;
@@ -787,6 +789,7 @@ namespace detail {
 template <class quote_policy>
 void chop_next_column(char *&line, char *&col_begin, char *&col_end) {
   assert(line != nullptr);
+  [[assume(line != nullptr)]];
 
   col_begin = line;
   // the col_begin + (... - col_begin) removes the constness
@@ -811,6 +814,7 @@ void parse_line(char *line, char **sorted_col,
     chop_next_column<quote_policy>(line, col_begin, col_end);
 
     if (i != -1) {
+      [[assume(i >= 0)]];
       trim_policy::trim(col_begin, col_end);
       quote_policy::unescape(col_begin, col_end);
 
@@ -880,6 +884,10 @@ template <class overflow_policy> void parse(char *col, char &x) {
 
 template <class overflow_policy> void parse(char *col, std::string &x) {
   x = col;
+}
+
+template <class overflow_policy> void parse(char *col, std::string_view &x) {
+  x = std::string_view(col);
 }
 
 template <class overflow_policy> void parse(char *col, const char *&x) {
