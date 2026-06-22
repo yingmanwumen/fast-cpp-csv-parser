@@ -47,6 +47,7 @@
 #include <cassert>
 #include <cerrno>
 #include <istream>
+#include <charconv>
 #include <limits>
 #include <memory>
 
@@ -707,9 +708,7 @@ struct single_and_empty_line_comment {
 
 template <char sep> struct no_quote_escape {
   static const char *find_next_column_end(const char *col_begin) {
-    while (*col_begin != sep && *col_begin != '\0')
-      ++col_begin;
-    return col_begin;
+    return strchrnul(col_begin, sep);
   }
 
   static void unescape(char *&, char *&) {}
@@ -890,19 +889,15 @@ template <class overflow_policy> void parse(char *col, char *&x) { x = col; }
 
 template <class overflow_policy, class T>
 void parse_unsigned_integer(const char *col, T &x) {
-  x = 0;
-  while (*col != '\0') {
-    if ('0' <= *col && *col <= '9') {
-      T y = *col - '0';
-      if (x > ((std::numeric_limits<T>::max)() - y) / 10) {
-        overflow_policy::on_overflow(x);
-        return;
-      }
-      x = 10 * x + y;
-    } else
-      throw error::no_digit();
-    ++col;
+  const char* end = col;
+  while (*end != '\0') ++end;
+  auto [ptr, ec] = std::from_chars(col, end, x);
+  if (ec == std::errc::result_out_of_range) {
+    overflow_policy::on_overflow(x);
+    return;
   }
+  if (ec != std::errc{} || ptr != end)
+    throw error::no_digit();
 }
 
 template <class overflow_policy> void parse(char *col, unsigned char &x) {
@@ -962,65 +957,11 @@ template <class overflow_policy> void parse(char *col, signed long long &x) {
 }
 
 template <class T> void parse_float(const char *col, T &x) {
-  bool is_neg = false;
-  if (*col == '-') {
-    is_neg = true;
-    ++col;
-  } else if (*col == '+')
-    ++col;
-
-  x = 0;
-  while ('0' <= *col && *col <= '9') {
-    int y = *col - '0';
-    x *= 10;
-    x += y;
-    ++col;
-  }
-
-  if (*col == '.' || *col == ',') {
-    ++col;
-    T pos = 1;
-    while ('0' <= *col && *col <= '9') {
-      pos /= 10;
-      int y = *col - '0';
-      ++col;
-      x += y * pos;
-    }
-  }
-
-  if (*col == 'e' || *col == 'E') {
-    ++col;
-    int e;
-
-    parse_signed_integer<set_to_max_on_overflow>(col, e);
-
-    if (e != 0) {
-      T base;
-      if (e < 0) {
-        base = T(0.1);
-        e = -e;
-      } else {
-        base = T(10);
-      }
-
-      while (e != 1) {
-        if ((e & 1) == 0) {
-          base = base * base;
-          e >>= 1;
-        } else {
-          x *= base;
-          --e;
-        }
-      }
-      x *= base;
-    }
-  } else {
-    if (*col != '\0')
-      throw error::no_digit();
-  }
-
-  if (is_neg)
-    x = -x;
+  const char* end = col;
+  while (*end != '\0') ++end;
+  auto [ptr, ec] = std::from_chars(col, end, x, std::chars_format::general);
+  if (ec != std::errc{} || ptr != end)
+    throw error::no_digit();
 }
 
 template <class overflow_policy> void parse(char *col, float &x) {
